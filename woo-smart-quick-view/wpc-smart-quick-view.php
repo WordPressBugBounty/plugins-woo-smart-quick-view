@@ -8,7 +8,7 @@ Author URI: https://wpclever.net
 Text Domain: woo-smart-quick-view
 Domain Path: /languages/
 Requires Plugins: woocommerce
-Version: 4.4.4
+Version: 4.4.5
 Requires at least: 5.9
 WC requires at least: 3.0
 WC tested up to: 11.3
@@ -18,7 +18,7 @@ License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
 defined( 'ABSPATH' ) || exit;
 
-! defined( 'WOOSQ_VERSION' ) && define( 'WOOSQ_VERSION', '4.4.4' );
+! defined( 'WOOSQ_VERSION' ) && define( 'WOOSQ_VERSION', '4.4.5' );
 ! defined( 'WOOSQ_LITE' ) && define( 'WOOSQ_LITE', __FILE__ );
 ! defined( 'WOOSQ_FILE' ) && define( 'WOOSQ_FILE', __FILE__ );
 ! defined( 'WOOSQ_URI' ) && define( 'WOOSQ_URI', plugin_dir_url( __FILE__ ) );
@@ -26,7 +26,7 @@ defined( 'ABSPATH' ) || exit;
 ! defined( 'WOOSQ_SUPPORT' ) && define( 'WOOSQ_SUPPORT', 'https://wpclever.net/support/?utm_source=support&utm_medium=woosq&utm_campaign=wporg' );
 ! defined( 'WOOSQ_REVIEWS' ) && define( 'WOOSQ_REVIEWS', 'https://wordpress.org/support/plugin/woo-smart-quick-view/reviews/' );
 ! defined( 'WOOSQ_CHANGELOG' ) && define( 'WOOSQ_CHANGELOG', 'https://wordpress.org/plugins/woo-smart-quick-view/#developers' );
-! defined( 'WOOSQ_DISCUSSION' ) && define( 'WOOSQ_DISCUSSION', 'https://wordpress.org/support/plugin/woo-smart-quick-view' );
+! defined( 'WOOSQ_DISCUSSION' ) && define( 'WOOSQ_DISCUSSION', 'https://wordpress.org/support/plugin/woo-smart-quick-view/' );
 
 // WPC Core
 require_once __DIR__ . '/includes/wpc-core/wpc-core.php';
@@ -207,7 +207,7 @@ if ( ! function_exists( 'woosq_init' ) ) {
 
                         $image_src               = wp_get_attachment_image_src( $image_id, $image_size );
                         $data['woosq_image_id']  = $image_id;
-                        $data['woosq_image_src'] = $image_src[0];
+                        $data['woosq_image_src'] = is_array( $image_src ) ? $image_src[0] : '';
                         $data['woosq_image']     = wp_get_attachment_image( $image_id, $image_size );
                     }
 
@@ -216,11 +216,12 @@ if ( ! function_exists( 'woosq_init' ) ) {
 
                 function add_to_cart_redirect( $url ) {
                     if ( apply_filters( 'woosq_redirect', true ) ) {
-                        if ( ! empty( $_REQUEST['woosq-redirect'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- nonce already verified by WooCommerce add-to-cart process
+                        // Sanitize and validate redirect URL to prevent Reflected XSS and open redirect attacks.
+                        // wp_validate_redirect() ensures the URL stays on the same host (blocks javascript: URIs and external redirects).
+                        $redirect_url = isset( $_REQUEST['woosq-redirect'] ) ? esc_url_raw( wp_unslash( $_REQUEST['woosq-redirect'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- redirect URL is validated via wp_validate_redirect() within WooCommerce add-to-cart flow
+
+                        if ( ! empty( $redirect_url ) ) {
                             // add 'added_to_cart' to compatible with woofc & wooac
-                            // Sanitize and validate redirect URL to prevent Reflected XSS and open redirect attacks.
-                            // wp_validate_redirect() ensures the URL stays on the same host (blocks javascript: URIs and external redirects).
-                            $redirect_url = esc_url_raw( wp_unslash( $_REQUEST['woosq-redirect'] ?? '' ) );
                             $redirect_url = wp_validate_redirect( $redirect_url, wc_get_cart_url() );
 
                             return apply_filters( 'woosq_redirect_url', add_query_arg( 'added_to_cart', '1', $redirect_url ) );
@@ -262,24 +263,33 @@ if ( ! function_exists( 'woosq_init' ) ) {
                         return false;
                     }
 
-                    $check_id = $product->get_id();
+                    $product_id = $product->get_id();
+
+                    // Check the product or variation's own status first (e.g. disabled variations are 'private').
+                    if ( ( get_post_status( $product_id ) !== 'publish' ) && ! current_user_can( 'read_product', $product_id ) ) {
+                        return false;
+                    }
+
+                    $check_id = $product_id;
 
                     if ( $product->is_type( 'variation' ) ) {
-                        // a variation is always "publish", so authorize against its parent
-                        $check_id = $product->get_parent_id() ?: wp_get_post_parent_id( $check_id );
+                        // An enabled variation has status 'publish', so authorize against its parent product as well.
+                        $parent_id = $product->get_parent_id() ?: wp_get_post_parent_id( $product_id );
 
-                        if ( ! $check_id || ! wc_get_product( $check_id ) ) {
+                        if ( ! $parent_id || ! wc_get_product( $parent_id ) ) {
                             return false;
                         }
+
+                        if ( ( get_post_status( $parent_id ) !== 'publish' ) && ! current_user_can( 'read_product', $parent_id ) ) {
+                            return false;
+                        }
+
+                        $check_id = $parent_id;
                     }
 
                     $can_edit = current_user_can( 'edit_post', $check_id );
 
-                    if ( get_post_status( $check_id ) !== 'publish' && ! current_user_can( 'read_product', $check_id ) ) {
-                        return false;
-                    }
-
-                    // password protected products
+                    // Password-protected products.
                     if ( post_password_required( $check_id ) && ! $can_edit ) {
                         return false;
                     }
@@ -295,7 +305,7 @@ if ( ! function_exists( 'woosq_init' ) ) {
                             } else {
                                 echo '<span class="woosq-close"> &times; </span>';
                             }
-                            echo '<div class="woosq-error" style="padding: 30px; text-align: center;">' . esc_html__( 'Permissions check failed!', 'woo-smart-quick-view' ) . '</div>';
+                            echo '<div class="woosq-error">' . esc_html__( 'Permissions check failed!', 'woo-smart-quick-view' ) . '</div>';
                             if ( self::get_setting( 'view', 'popup' ) === 'popup' ) {
                                 echo '</div><!-- #woosq-popup -->';
                             }
@@ -312,18 +322,17 @@ if ( ! function_exists( 'woosq_init' ) ) {
                             if ( self::get_setting( 'view', 'popup' ) === 'popup' ) {
                                 echo '<div id="woosq-popup" class="woosq-popup mfp-with-anim">';
                             } else {
-                                if ( self::get_setting( 'sidebar_heading', 'no' ) === 'yes' ) {
-                                    echo '<div class="woosq-sidebar-heading"><span class="woosq-heading">' . esc_html( $product->get_name() ) . '</span><span class="woosq-close"> &times; </span></div>';
-                                } else {
-                                    echo '<span class="woosq-close"> &times; </span>';
-                                }
+                                echo '<span class="woosq-close"> &times; </span>';
                             }
-                            echo '<div class="woosq-error" style="padding: 30px; text-align: center;">' . esc_html__( 'Permissions check failed!', 'woo-smart-quick-view' ) . '</div>';
+                            echo '<div class="woosq-error">' . esc_html__( 'Permissions check failed!', 'woo-smart-quick-view' ) . '</div>';
                             if ( self::get_setting( 'view', 'popup' ) === 'popup' ) {
                                 echo '</div><!-- #woosq-popup -->';
                             }
                             wp_die();
                         }
+
+                        $password_check_id = $product->is_type( 'variation' ) ? ( $product->get_parent_id() ?: wp_get_post_parent_id( $product_id ) ) : $product_id;
+                        $is_password_locked = post_password_required( $password_check_id ) && ! current_user_can( 'edit_post', $password_check_id );
 
                         $post = get_post( $product_id );
                         setup_postdata( $post );
@@ -396,14 +405,20 @@ if ( ! function_exists( 'woosq_init' ) ) {
                                         $image_size = $image_sz;
                                     }
 
-                                    if ( ! empty( $thumb_ids ) ) {
+                                    if ( ! $is_password_locked && ! empty( $thumb_ids ) ) {
                                         foreach ( $thumb_ids as $thumb_id ) {
+                                            $thumb_id = absint( $thumb_id );
+
+                                            if ( ! $thumb_id ) {
+                                                continue;
+                                            }
+
                                             if ( self::get_setting( 'content_image_effect', 'no' ) !== 'no' ) {
                                                 $image_full = wp_get_attachment_image_src( $thumb_id, 'full' );
 
                                                 echo '<div class="thumbnail" data-id="' . esc_attr( $thumb_id ) . '">' . wp_get_attachment_image( $thumb_id, $image_size, false, [
                                                                 'data-fancybox' => 'gallery',
-                                                                'data-src'      => esc_url( $image_full[0] )
+                                                                'data-src'      => is_array( $image_full ) ? esc_url( $image_full[0] ) : ''
                                                         ] ) . '</div>';
                                             } else {
                                                 echo '<div class="thumbnail" data-id="' . esc_attr( $thumb_id ) . '">' . wp_get_attachment_image( $thumb_id, $image_size ) . '</div>';
@@ -425,7 +440,7 @@ if ( ! function_exists( 'woosq_init' ) ) {
                                         <?php
                                         do_action( 'woosq_product_summary_before', $product );
 
-                                        if ( post_password_required( $product_id ) ) {
+                                        if ( $is_password_locked ) {
                                             do_action( 'woosq_before_title', $product );
                                             woocommerce_template_single_title();
                                             do_action( 'woosq_after_title', $product );
@@ -582,7 +597,7 @@ if ( ! function_exists( 'woosq_init' ) ) {
                             echo '<span class="woosq-close"> &times; </span>';
                         }
                         $not_found_msg = self::localization( 'not_found', esc_html__( 'Product not found!', 'woo-smart-quick-view' ) );
-                        echo '<div class="woosq-error" style="padding: 30px; text-align: center;">' . esc_html( $not_found_msg ) . '</div>';
+                        echo '<div class="woosq-error">' . esc_html( $not_found_msg ) . '</div>';
                         if ( self::get_setting( 'view', 'popup' ) === 'popup' ) {
                             echo '</div><!-- #woosq-popup -->';
                         }
@@ -613,6 +628,10 @@ if ( ! function_exists( 'woosq_init' ) ) {
                             $attrs['id'] = $product->get_id();
                         }
                     }
+
+                    $attrs['id']      = absint( $attrs['id'] );
+                    $attrs['effect']  = sanitize_html_class( (string) $attrs['effect'], 'mfp-3d-unfold' );
+                    $attrs['context'] = sanitize_key( (string) ( $attrs['context'] ?: 'default' ) );
 
                     if ( $attrs['id'] ) {
                         // check cats
@@ -648,6 +667,8 @@ if ( ! function_exists( 'woosq_init' ) ) {
                                 $button_class .= ' woosq-btn-icon-only';
                                 $button_text  = '<span class="woosq-btn-icon ' . esc_attr( $icon ) . '"></span>';
                             }
+                        } else {
+                            $button_text = esc_html( $button_text );
                         }
 
                         $button_class = apply_filters( 'woosq_button_class', $button_class, $attrs );
@@ -672,7 +693,7 @@ if ( ! function_exists( 'woosq_init' ) ) {
                     // localization
                     register_setting( 'woosq_localization', 'woosq_localization', [
                             'type'              => 'array',
-                            'sanitize_callback' => [ $this, 'sanitize_array' ],
+                            'sanitize_callback' => [ $this, 'sanitize_localization' ],
                     ] );
                 }
 
@@ -1414,7 +1435,7 @@ if ( ! function_exists( 'woosq_init' ) ) {
                                 'selectWoo',
                         ], WOOSQ_VERSION, true );
                         wp_localize_script( 'woosq-backend', 'woosq_vars', [
-                                        'nonce' => wp_create_nonce( 'woosq-security' ),
+                                        'nonce' => wp_create_nonce( 'woosq-admin-security' ),
                                 ]
                         );
                     }
@@ -1477,11 +1498,11 @@ if ( ! function_exists( 'woosq_init' ) ) {
                                     'auto_close'              => self::get_setting( 'auto_close', 'yes' ),
                                     'hashchange'              => apply_filters( 'woosq_hashchange', self::get_setting( 'back_to_close', 'no' ) ),
                                     'cart_redirect'           => get_option( 'woocommerce_cart_redirect_after_add' ),
-                                    'cart_url'                => esc_url( apply_filters( 'woocommerce_add_to_cart_redirect', wc_get_cart_url(), null ) ),
-                                    'close'                   => self::localization( 'close', esc_html__( 'Close (Esc)', 'woo-smart-quick-view' ) ),
+                                    'cart_url'                => esc_url_raw( apply_filters( 'woocommerce_add_to_cart_redirect', wc_get_cart_url(), null ) ),
+                                    'close'                   => esc_attr( self::localization( 'close', __( 'Close (Esc)', 'woo-smart-quick-view' ) ) ),
                                     'next_prev'               => self::get_setting( 'next_prev', 'yes' ),
-                                    'next'                    => self::localization( 'next', esc_html__( 'Next (Right arrow key)', 'woo-smart-quick-view' ) ),
-                                    'prev'                    => self::localization( 'prev', esc_html__( 'Previous (Left arrow key)', 'woo-smart-quick-view' ) ),
+                                    'next'                    => esc_attr( self::localization( 'next', __( 'Next (Right arrow key)', 'woo-smart-quick-view' ) ) ),
+                                    'prev'                    => esc_attr( self::localization( 'prev', __( 'Previous (Left arrow key)', 'woo-smart-quick-view' ) ) ),
                                     'thumbnails_effect'       => self::get_setting( 'content_image_effect', 'no' ),
                                     'related_slick_params'    => apply_filters( 'woosq_related_slick_params', json_encode( apply_filters( 'woosq_related_slick_params_arr', [
                                             'slidesToShow'   => 2,
@@ -1503,7 +1524,7 @@ if ( ! function_exists( 'woosq_init' ) ) {
                                             'duration' => 120,
                                             'magnify'  => 1
                                     ] ) ) ),
-                                    'quick_view'              => absint( sanitize_key( wp_unslash( $_REQUEST['quick-view'] ?? 0 ) ) ),
+                                    'quick_view'              => absint( sanitize_key( wp_unslash( $_REQUEST['quick-view'] ?? 0 ) ) ), // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only public query parameter to open quick view; AJAX request verifies nonce and permissions
                             ] )
                     );
                 }
@@ -1571,12 +1592,16 @@ if ( ! function_exists( 'woosq_init' ) ) {
                 }
 
                 function dropdown_cats_multiple( $output, $r ) {
-                    if ( isset( $r['multiple'] ) && $r['multiple'] ) {
-                        $output = preg_replace( '/^<select/i', '<select multiple', $output );
-                        $output = str_replace( "name='{$r['name']}'", "name='{$r['name']}[]'", $output );
+                    if ( ! empty( $r['multiple'] ) ) {
+                        $output   = preg_replace( '/^<select/i', '<select multiple', $output );
+                        $output   = str_replace( "name='{$r['name']}'", "name='{$r['name']}[]'", $output );
+                        $selected = is_array( $r['selected'] ?? '' ) ? $r['selected'] : explode( ',', (string) ( $r['selected'] ?? '' ) );
 
-                        foreach ( array_map( 'trim', explode( ',', $r['selected'] ) ) as $value ) {
-                            $output = str_replace( "value=\"{$value}\"", "value=\"{$value}\" selected", $output );
+                        foreach ( array_map( 'trim', $selected ) as $value ) {
+                            if ( $value !== '' ) {
+                                $escaped_val = esc_attr( $value );
+                                $output      = str_replace( "value=\"{$escaped_val}\"", "value=\"{$escaped_val}\" selected", $output );
+                            }
                         }
                     }
 
@@ -1625,8 +1650,12 @@ if ( ! function_exists( 'woosq_init' ) ) {
                 }
 
                 function ajax_add_field() {
-                    if ( ! isset( $_POST['nonce'] ) || ! wp_verify_nonce( sanitize_key( wp_unslash( $_POST['nonce'] ) ), 'woosq-security' ) ) {
-                        die( 'Permissions check failed!' );
+                    if ( ! current_user_can( 'manage_options' ) ) {
+                        wp_die( 'Permissions check failed!', '', [ 'response' => 403 ] );
+                    }
+
+                    if ( ! isset( $_POST['nonce'] ) || ! wp_verify_nonce( sanitize_key( wp_unslash( $_POST['nonce'] ) ), 'woosq-admin-security' ) ) {
+                        wp_die( 'Permissions check failed!', '', [ 'response' => 403 ] );
                     }
 
                     // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified above via wp_verify_nonce
@@ -1721,6 +1750,7 @@ if ( ! function_exists( 'woosq_init' ) ) {
                         return false;
                     }
 
+                    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- No core API to query distinct meta keys by post type; results are cached via the Transients API (woosq_get_product_meta_keys) and invalidated on product save.
                     $get_meta_keys = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT pm.meta_key FROM {$wpdb->postmeta} pm 
         LEFT JOIN {$wpdb->posts} p ON p.ID = pm.post_id 
         WHERE p.post_type = %s", 'product' ) );
@@ -1808,7 +1838,19 @@ if ( ! function_exists( 'woosq_init' ) ) {
                         if ( is_array( $v ) ) {
                             $arr[ $k ] = self::sanitize_array( $v );
                         } else {
-                            $arr[ $k ] = sanitize_post_field( 'post_content', $v, 0, 'db' );
+                            $arr[ $k ] = wp_kses_post( (string) $v );
+                        }
+                    }
+
+                    return $arr;
+                }
+
+                public static function sanitize_localization( $arr ) {
+                    foreach ( (array) $arr as $k => $v ) {
+                        if ( is_array( $v ) ) {
+                            $arr[ $k ] = self::sanitize_localization( $v );
+                        } else {
+                            $arr[ $k ] = sanitize_text_field( (string) $v );
                         }
                     }
 

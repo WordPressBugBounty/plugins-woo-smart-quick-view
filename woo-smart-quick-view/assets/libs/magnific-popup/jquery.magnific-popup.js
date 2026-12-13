@@ -88,10 +88,25 @@
                     }
                 }
             },
+            _escapeHtml = function (str) {
+                return String(str == null ? '' : str)
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;')
+                    .replace(/'/g, '&#39;');
+            },
+            _safeUrl = function (url) {
+                var s = String(url == null ? '' : url);
+                if (/^\s*(javascript|vbscript|data)\s*:/i.test(s)) {
+                    return '#';
+                }
+                return _escapeHtml(s);
+            },
             _getCloseBtn = function (type) {
                 if (type !== _currPopupType || !mfp.currTemplate.closeBtn) {
                     mfp.currTemplate.closeBtn = $(
-                        mfp.st.closeMarkup.replace('%title%', mfp.st.tClose));
+                        mfp.st.closeMarkup.replace('%title%', _escapeHtml(mfp.st.tClose)));
                     _currPopupType = type;
                 }
                 return mfp.currTemplate.closeBtn;
@@ -1116,7 +1131,7 @@
                             _removeAjaxCursor();
                             item.finished = item.loadError = true;
                             mfp.updateStatus('error',
-                                mfp.st.ajax.tError.replace('%url%', item.src));
+                                mfp.st.ajax.tError.replace('%url%', _safeUrl(item.src)));
                         },
                     }, mfp.st.ajax.settings);
 
@@ -1142,7 +1157,7 @@
                     if ($.isFunction(src)) {
                         return src.call(mfp, item);
                     } else if (item.el) {
-                        return item.el.attr(src) || '';
+                        return _escapeHtml(item.el.attr(src) || '');
                     }
                 }
                 return '';
@@ -1311,7 +1326,7 @@
                                 if (item === mfp.currItem) {
                                     mfp._onImageHasSize(item);
                                     mfp.updateStatus('error',
-                                        imgSt.tError.replace('%url%', item.src));
+                                        imgSt.tError.replace('%url%', _safeUrl(item.src)));
                                 }
 
                                 item.hasSize = true;
@@ -1360,7 +1375,7 @@
                         if (item.loadError) {
                             template.addClass('mfp-loading');
                             mfp.updateStatus('error',
-                                imgSt.tError.replace('%url%', item.src));
+                                imgSt.tError.replace('%url%', _safeUrl(item.src)));
                         } else {
                             template.removeClass('mfp-loading');
                             mfp.updateStatus('ready');
@@ -1767,9 +1782,9 @@
                         if (mfp.items.length > 1 && gSt.arrows && !mfp.arrowLeft) {
                             var markup = gSt.arrowMarkup,
                                 arrowLeft = mfp.arrowLeft = $(
-                                    markup.replace(/%title%/gi, gSt.tPrev).replace(/%dir%/gi, 'left')).addClass(PREVENT_CLOSE_CLASS),
+                                    markup.replace(/%title%/gi, _escapeHtml(gSt.tPrev)).replace(/%dir%/gi, 'left')).addClass(PREVENT_CLOSE_CLASS),
                                 arrowRight = mfp.arrowRight = $(
-                                    markup.replace(/%title%/gi, gSt.tNext).replace(/%dir%/gi, 'right')).addClass(PREVENT_CLOSE_CLASS);
+                                    markup.replace(/%title%/gi, _escapeHtml(gSt.tNext)).replace(/%dir%/gi, 'right')).addClass(PREVENT_CLOSE_CLASS);
 
                             arrowLeft.click(function () {
                                 mfp.prev();

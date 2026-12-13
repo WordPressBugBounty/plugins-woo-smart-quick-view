@@ -257,7 +257,7 @@
 
         // Hash value when initializing manually,
         // set `false` to disable hash change
-        hash: null,
+        hash: false,
 
         // Customize or add new media types
         // Example:
@@ -653,13 +653,26 @@
                     // Here we probably have jQuery collection returned by some selector
                     $item = $(item);
 
-                    opts = $item.data();
+                    opts = $.extend({}, $item.data());
+                    if (opts.type === 'html') {
+                        delete opts.type;
+                    }
+                    delete opts.content;
+                    if (opts.options && opts.options.type === 'html') {
+                        delete opts.options.type;
+                    }
+                    if (opts.options && opts.options.content !== undefined) {
+                        delete opts.options.content;
+                    }
                     opts = $.extend({}, opts, opts.options || {});
 
                     // Here we store clicked element
                     opts.$orig = $item;
 
                     obj.src = opts.src || $item.attr('href');
+                    if (typeof obj.src === 'string' && (/^\s*(?:javascript|vbscript)\s*:/i.test(obj.src) || /^\s*data\s*:\s*(?!image\/)/i.test(obj.src))) {
+                        obj.src = '';
+                    }
 
                     // Assume that simple syntax is used, for example:
                     //   `$.fancybox.open( $("#test"), {} );`
@@ -2683,7 +2696,7 @@
             // Recalculate content dimensions
             current.$slide.trigger('refresh');
 
-            self.$caption = caption && caption.length ? $caption.html(caption) : null;
+            self.$caption = caption && caption.length ? $caption.text(caption) : null;
 
             if (!self.isHiddenControls && !self.isIdle) {
                 self.showControls();
@@ -3058,10 +3071,11 @@
 
         // Get all related items and find index for clicked one
         if (value) {
+            var escapedValue = value.replace(/["\\]/g, '\\$&');
             items = opts.selector ? $(opts.selector) : (e.data ? e.data.items : []);
             items = items.length ?
-                items.filter('[data-fancybox="' + value + '"]') :
-                $('[data-fancybox="' + value + '"]');
+                items.filter('[data-fancybox="' + escapedValue + '"]') :
+                $('[data-fancybox="' + escapedValue + '"]');
 
             index = items.index($target);
 
@@ -5060,7 +5074,7 @@
                     afterLoad: function (instance, current) {
                         // Opening links in a popup window
                         current.$content.find('.fancybox-share__links a').click(function () {
-                            window.open(this.href, 'Share', 'width=550, height=450');
+                            window.open(this.href, 'Share', 'width=550, height=450,noopener,noreferrer');
                             return false;
                         });
                     },

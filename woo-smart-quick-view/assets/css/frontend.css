@@ -55,6 +55,11 @@
     box-sizing: border-box;
 }
 
+.woosq-error {
+    padding: 30px;
+    text-align: center;
+}
+
 .woosq-open .select2-container {
     z-index: 99999969;
 }
